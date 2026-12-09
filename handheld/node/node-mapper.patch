@@ -1,0 +1,68 @@
+--- a/node/node.py
++++ b/node/node.py
+@@ -32,6 +32,7 @@
+ import messenger
+ import messenger_web
+ import mesh  # PAUL_MESH_V1
++import mapper  # PAUL_MAPPER_V1 handheld mapper frames
+ 
+ 
+ VERSION = "1.0.4"
+@@ -632,6 +633,7 @@
+ def main():
+     global RADIO
+     private, public_raw, node_id = load_or_create_key()
++    mapper_acks = mapper.AckQueue(node_id)  # PAUL_MAPPER_V2
+     RADIO = messenger.RadioRegion(DATA_DIR, emit=emit)
+     load_tx_power_limit()
+     (DATA_DIR / "node-id").write_text(node_id)
+@@ -780,6 +782,18 @@
+                         except ValueError as error:
+                             emit("MESH_REJECTED", reason=str(error)[:80])
+                         continue
++                    if mapper.is_frame(raw):  # PAUL_MAPPER_V1: handheld mapper (Cardputer)
++                        try:
++                            observation = mapper.signed_observation(
++                                private, public_raw, node_id, GATEWAY_EUI, VERSION, raw, packet, time.time())
++                            queue_for_collector("/v1/mapper", observation)
++                            replied = mapper_acks.offer(raw, packet)  # PAUL_MAPPER_V2: "heard by" reply
++                            emit("MAPPER_RX", mapper=observation["mapper"], sequence=observation["sequence"],
++                                 rssi=packet.get("rssi"), snr=packet.get("lsnr"), datr=packet.get("datr"),
++                                 freq=packet.get("freq"), reply=replied)
++                        except (KeyError, TypeError, ValueError) as error:
++                            emit("MAPPER_REJECTED", reason=str(error)[:80])
++                        continue
+                     if messenger.is_frame(raw):
+                         try:
+                             msg = messenger.parse_frame(raw, node_id, DATA_DIR, private=private)
+@@ -976,6 +990,21 @@
+                                 frame, wire, datr = candidate, candidate_wire, candidate_datr
+                                 messenger.record_transport(DATA_DIR, tx_id, tx_peer, wire, datr)
+                                 kind = "message"
++            if frame is None:  # PAUL_MAPPER_V2: "heard by" reply to handheld mappers
++                m_item = mapper_acks.due(now)
++                if m_item:
++                    m_mapper, m_frame, m_datr = m_item
++                    try:
++                        m_datr = RADIO.fit_datr(len(m_frame), m_datr, messenger.lora_airtime)
++                        m_ready, _, _ = radio_gate.ready_at(
++                            len(m_frame), m_datr, tx_freq, reserve_airtime=beacon_reserve, now=now)
++                    except ValueError:
++                        m_ready = None
++                    if m_ready is None:
++                        mapper_acks.drop(m_mapper)
++                    elif m_ready <= now + 0.001:
++                        frame, wire, datr, kind, tx_peer = m_frame, "mapper", m_datr, "mapper_ack", m_mapper
++                        mapper_acks.sent(m_mapper, now)
+             mesh_ack_origin = None
+             if frame is None and mesh_state.tx_ready(now):  # PAUL_MESH_V1: relay ACKs first, then own reports while offline
+                 mesh_kind, mesh_frame = None, None
+@@ -1038,7 +1067,7 @@
+                              wire=wire, datr=datr, frequency=tx_freq, bytes=len(frame), airtime_ms=round(airtime * 1000, 1),
+                              duty_cycle=duty)
+                 except OSError as exc:
+-                    if kind in ("mesh_data", "mesh_ack", "mesh_hello", "mesh_report"):
++                    if kind in ("mesh_data", "mesh_ack", "mesh_hello", "mesh_report", "mapper_ack"):
+                         pass
+                     elif kind == "message":
+                         messenger.tx_result(DATA_DIR, tx_id, tx_peer, "UDP_SEND_FAILED")
