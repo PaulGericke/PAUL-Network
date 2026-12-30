@@ -6,7 +6,7 @@ Offenes Community-Funknetz auf LoRa-Basis. Vorhandene LoRa-Gateways senden signi
 
 - Website & Live-Karte: https://paulnetwork.io
 - Punkte: https://paulnetwork.io/punkte
-- Community & Installation: https://discord.gg/r9ZJt3bEc
+- Community & Installation: https://discord.gg/BrVvwsEAqa
 
 ## Inhalt
 
